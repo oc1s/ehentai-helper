@@ -6,6 +6,7 @@ import {
   resolveOwnedDownloadBinding,
 } from '../src/download/download-binding';
 import type { DownloadIndexEntry, GalleryRecordsMap } from '../src/storage';
+import { compactGalleryRecord } from '../src/storage/compact-gallery-record';
 
 const ownerMap: Record<string, DownloadIndexEntry> = {
   '42': {
@@ -110,4 +111,26 @@ test('下载 owner hint 必须持久化完成后才能继续启动 Chrome 下载
   releaseStorageWrite();
   await enqueue;
   assert.equal(persisted, true);
+});
+
+test('已结束图库记录会移除大字段，活动任务记录保持完整', () => {
+  const record = records('task-a')['gallery-a'];
+  record.images['7'] = {
+    ...record.images['7'],
+    state: 'complete',
+    filename: 'gallery/7.png',
+    chromeDownloadId: 42,
+    error: 'old error',
+  };
+
+  const compacted = compactGalleryRecord(record);
+  assert.equal(compacted.images['7'].state, 'complete');
+  assert.equal(compacted.images['7'].sourceUrl, '');
+  assert.equal(compacted.images['7'].filename, undefined);
+  assert.equal(compacted.images['7'].chromeDownloadId, undefined);
+  assert.equal(compacted.images['7'].taskId, undefined);
+
+  record.images['7'].state = 'in_progress';
+  const active = compactGalleryRecord(record, 'task-a');
+  assert.equal(active.images['7'].filename, 'gallery/7.png');
 });

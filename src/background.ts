@@ -307,6 +307,7 @@ registerListeners();
   rebuildTrackedIdsFromIndexMap(indexMap, trackTaskId);
   await galleryRecordsStorage.get().catch(() => ({}));
   await reconcileActiveTask().catch(() => undefined);
+  await galleryRecordsStorage.compactSettled(trackTaskId).catch(() => undefined);
 
   configStorage.subscribe(() => {
     void configStorage.get().then((config) => {

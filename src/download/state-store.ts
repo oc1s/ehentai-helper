@@ -154,6 +154,8 @@ const finishTerminalTask = async (task: ActiveDownloadTask) => {
   } else if (task.status === 'failed') {
     await clearCbzTask(task.taskId);
   }
+
+  await galleryRecordsStorage.compactSettled(task.taskId);
 };
 
 const refreshTaskStatus = async (galleryUrl: string) => {

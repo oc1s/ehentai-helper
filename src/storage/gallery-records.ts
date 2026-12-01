@@ -1,5 +1,6 @@
 import type { BaseStorage } from './base';
 import { createStorage, StorageType } from './base';
+import { compactGalleryRecord } from './compact-gallery-record';
 
 export type GalleryImageState = 'queued' | 'in_progress' | 'complete' | 'interrupted';
 
@@ -42,6 +43,7 @@ type GalleryRecordsStorage = BaseStorage<GalleryRecordsMap> & {
     patch: Partial<GalleryImageRecord>
   ) => Promise<void>;
   removeGallery: (galleryUrl: string) => Promise<void>;
+  compactSettled: (activeTaskId?: string) => Promise<void>;
   clear: () => Promise<void>;
 };
 
@@ -183,6 +185,17 @@ export const galleryRecordsStorage: GalleryRecordsStorage = {
       const next = { ...map };
       delete next[galleryUrl];
       return next;
+    });
+  },
+  compactSettled: async (activeTaskId) => {
+    await baseStorage.set((map) => {
+      if (!map) return {};
+      return Object.fromEntries(
+        Object.entries(map).map(([galleryUrl, record]) => [
+          galleryUrl,
+          compactGalleryRecord(record, activeTaskId),
+        ])
+      );
     });
   },
   clear: async () => {

@@ -294,6 +294,12 @@
   "downloadIntervalHint": {
     "message": "每张图片之间的等待时间，用于避免请求过快被限流。"
   },
+  "successfulImageLimit": {
+    "message": "保留成功图片详情数"
+  },
+  "successfulImageLimitHint": {
+    "message": "在所有已归档的图库中，保留最近下载成功的图片详情。设为 0 时只保留已完成的页码。"
+  },
   "fileNameRule": {
     "message": "文件命名规则"
   },

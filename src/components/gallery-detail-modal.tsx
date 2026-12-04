@@ -87,13 +87,20 @@ export const GalleryDetailModal: FC<{
         };
       });
     }
-    if (!record?.images) return [];
-    return Object.values(record.images)
-      .filter((image) => {
-        if (taskId && image.taskId !== taskId) return false;
-        return true;
-      })
-      .sort((a, b) => a.index - b.index);
+    if (!record) return [];
+    const galleryRows = Object.values(record.images).filter(
+      (image) => !taskId || image.taskId === taskId
+    );
+    if (!taskId) {
+      for (const [start, end] of record.archivedCompleteRanges ?? []) {
+        for (let index = start; index <= end; index++) {
+          if (!record.images[String(index)]) {
+            galleryRows.push({ index, sourceUrl: '', state: 'complete', updatedAt: 0 });
+          }
+        }
+      }
+    }
+    return galleryRows.sort((a, b) => a.index - b.index);
   }, [indices, record, taskId]);
 
   const counts = useMemo(() => {

@@ -77,6 +77,9 @@ const fallbackMessages: Record<string, string> = {
   downloadInterval: 'Download interval',
   downloadIntervalHint:
     'The interval between each image download. This is to avoid blocking due to high QPS.',
+  successfulImageLimit: 'Successful image details to keep',
+  successfulImageLimitHint:
+    'Keep details for the newest successful images across archived galleries. Enter 0 to keep only the completed page numbers.',
   fileNameRule: 'File name rule',
   imageFormat: 'Image format',
   imageFormatHint: 'Convert downloaded images to the selected format on the fly.',

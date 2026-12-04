@@ -1,5 +1,8 @@
+import type { GalleryRecord } from '@/storage';
+import { isGalleryImageComplete } from '@/storage/compact-gallery-record';
+
 export const countRangeProgress = (
-  record: { images: Record<string, { state: string; taskId?: string }> } | undefined,
+  record: GalleryRecord | undefined,
   rangeStart: number,
   rangeEnd: number,
   taskId?: string
@@ -11,7 +14,10 @@ export const countRangeProgress = (
 
   for (let i = rangeStart; i <= rangeEnd; i++) {
     const img = record.images[String(i)];
-    if (!img) continue;
+    if (!img) {
+      if (!taskId && isGalleryImageComplete(record, i)) completeCount++;
+      continue;
+    }
     if (taskId && img.taskId !== taskId) continue;
     if (img.state === 'complete') completeCount++;
     else if (img.state === 'interrupted') failedCount++;

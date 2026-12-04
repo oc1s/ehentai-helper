@@ -217,6 +217,7 @@ const resolveDownloadBinding = async (chromeDownloadId: number) => {
 };
 
 export const startTask = async (params: StartTaskParams) => {
+  const previousTask = await downloadTaskStorage.get();
   await galleryRecordsStorage.upsertGallery({
     galleryUrl: params.galleryFrontPageUrl,
     galleryName: params.galleryName,
@@ -244,6 +245,10 @@ export const startTask = async (params: StartTaskParams) => {
     startedAt: params.startedAt,
     updatedAt: Date.now(),
   });
+
+  if (previousTask && previousTask.taskId !== params.taskId) {
+    await galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
+  }
 
   await galleryRecordsStorage.markImagesQueued(
     params.galleryFrontPageUrl,
@@ -472,7 +477,9 @@ export const clearActiveTask = async (taskId?: string) => {
   const clearedTaskId = task.taskId;
   // 先清 task 再清 CBZ：IndexedDB 可能很慢，SW 若在 set(null) 前被挂起会导致
   // 「返回下载范围」后重开 popup 仍停在终态页。
-  await downloadTaskStorage.set(null);
+  await downloadTaskStorage.set((current) =>
+    current?.taskId === clearedTaskId ? null : current
+  );
   await downloadIndexMapStorage.set((map) => {
     if (!map) return map;
     let changed = false;
@@ -486,6 +493,7 @@ export const clearActiveTask = async (taskId?: string) => {
     return changed ? next : map;
   });
   void clearCbzTask(clearedTaskId).catch(() => undefined);
+  await galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
 };
 
 /** 按 chrome download id 自愈绑定并 settle（不做文件名全表搜索） */

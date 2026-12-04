@@ -1,4 +1,5 @@
 import type { GalleryRecord } from '@/storage';
+import { isGalleryImageComplete } from '@/storage/compact-gallery-record';
 
 export const rangeIndices = (start: number, end: number) =>
   Array.from({ length: end - start + 1 }, (_, i) => start + i);
@@ -10,8 +11,7 @@ export const computeMissingIndices = (
 ) => {
   const missing: number[] = [];
   for (let i = rangeStart; i <= rangeEnd; i++) {
-    const img = record?.images[String(i)];
-    if (!img || img.state !== 'complete') missing.push(i);
+    if (!isGalleryImageComplete(record, i)) missing.push(i);
   }
   return missing;
 };

@@ -1,36 +1,49 @@
-import type { GalleryRecord, GalleryImageRecord } from './gallery-records';
+import { normalizeRanges } from '../utils/ranges';
+import type { GalleryRecord, GalleryRecordsMap } from './gallery-records';
 
-const MAX_STORED_ERROR_LENGTH = 512;
+export const isGalleryImageComplete = (record: GalleryRecord | undefined, index: number) => {
+  const image = record?.images[String(index)];
+  if (image) return image.state === 'complete';
+  return (
+    record?.archivedCompleteRanges?.some(([start, end]) => index >= start && index <= end) ?? false
+  );
+};
 
-const compactSettledImage = (image: GalleryImageRecord): GalleryImageRecord =>
-  image.state === 'complete'
-    ? {
-        index: image.index,
-        sourceUrl: '',
-        state: image.state,
-        updatedAt: image.updatedAt,
-      }
-    : {
-        index: image.index,
-        sourceUrl: '',
-        state: image.state,
-        ...(image.error ? { error: image.error.slice(0, MAX_STORED_ERROR_LENGTH) } : {}),
-        updatedAt: image.updatedAt,
-      };
+export const pruneArchivedSuccesses = (
+  records: GalleryRecordsMap,
+  limit: number,
+  activeGalleryUrl?: string
+): GalleryRecordsMap => {
+  const successes = Object.entries(records).flatMap(([galleryUrl, record]) =>
+    galleryUrl === activeGalleryUrl
+      ? []
+      : Object.entries(record.images)
+          .filter(([, image]) => image.state === 'complete')
+          .map(([key, image]) => ({ galleryUrl, key, image }))
+  );
+  if (successes.length <= limit) return records;
+  successes.sort((a, b) => b.image.updatedAt - a.image.updatedAt);
 
-export const compactGalleryRecord = (
-  record: GalleryRecord,
-  activeTaskId?: string
-): GalleryRecord => ({
-  ...record,
-  images: Object.fromEntries(
-    Object.entries(record.images).map(([index, image]) => [
-      index,
-      image.taskId &&
-      image.taskId === activeTaskId &&
-      (image.state === 'queued' || image.state === 'in_progress')
-        ? image
-        : compactSettledImage(image),
-    ])
-  ),
-});
+  const removedByGallery = new Map<string, [number, number][]>();
+  const next = { ...records };
+  for (const { galleryUrl, key, image } of successes.slice(limit)) {
+    let removed = removedByGallery.get(galleryUrl);
+    if (!removed) {
+      removed = [];
+      removedByGallery.set(galleryUrl, removed);
+      const record = records[galleryUrl];
+      next[galleryUrl] = { ...record, images: { ...record.images } };
+    }
+    delete next[galleryUrl].images[key];
+    removed.push([image.index, image.index]);
+  }
+
+  for (const [galleryUrl, removed] of removedByGallery) {
+    const record = next[galleryUrl];
+    record.archivedCompleteRanges = normalizeRanges([
+      ...(record.archivedCompleteRanges ?? []),
+      ...removed,
+    ]);
+  }
+  return next;
+};

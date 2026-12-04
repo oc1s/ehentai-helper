@@ -1,6 +1,9 @@
 import type { BaseStorage } from './base';
 import { createStorage, StorageType } from './base';
-import { compactGalleryRecord } from './compact-gallery-record';
+import { normalizeSuccessfulImageLimit } from '../utils/constant';
+import { pruneArchivedSuccesses } from './compact-gallery-record';
+import { configStorage } from './config';
+import { downloadTaskStorage } from './download-task';
 
 export type GalleryImageState = 'queued' | 'in_progress' | 'complete' | 'interrupted';
 
@@ -22,6 +25,7 @@ export type GalleryRecord = {
   downloadPath: string;
   total: number;
   images: Record<string, GalleryImageRecord>;
+  archivedCompleteRanges?: [number, number][];
   createdAt: number;
   updatedAt: number;
 };
@@ -43,7 +47,7 @@ type GalleryRecordsStorage = BaseStorage<GalleryRecordsMap> & {
     patch: Partial<GalleryImageRecord>
   ) => Promise<void>;
   removeGallery: (galleryUrl: string) => Promise<void>;
-  compactSettled: (activeTaskId?: string) => Promise<void>;
+  pruneArchivedSuccesses: () => Promise<void>;
   clear: () => Promise<void>;
 };
 
@@ -95,6 +99,17 @@ const mergeImageRecord = (
   return merged;
 };
 
+const pruneWithCurrentSettings = async (map: GalleryRecordsMap, galleryUrl?: string) => {
+  const config = await configStorage.get();
+  const activeTask = await downloadTaskStorage.get();
+  if (galleryUrl && galleryUrl === activeTask?.galleryUrl) return map;
+  return pruneArchivedSuccesses(
+    map,
+    normalizeSuccessfulImageLimit(config.successfulImageLimit),
+    activeTask?.galleryUrl
+  );
+};
+
 export const galleryRecordsStorage: GalleryRecordsStorage = {
   ...baseStorage,
   upsertGallery: async ({ galleryUrl, galleryName, galleryId, downloadPath, total }) => {
@@ -102,6 +117,7 @@ export const galleryRecordsStorage: GalleryRecordsStorage = {
       const prev = (map || {})[galleryUrl];
       const now = Date.now();
       const next: GalleryRecord = {
+        ...prev,
         galleryUrl,
         galleryName,
         galleryId,
@@ -126,7 +142,8 @@ export const galleryRecordsStorage: GalleryRecordsStorage = {
         },
         updatedAt: Date.now(),
       };
-      return { ...(map || {}), [galleryUrl]: next };
+      const nextMap = { ...map, [galleryUrl]: next };
+      return image.state === 'complete' ? pruneWithCurrentSettings(nextMap, galleryUrl) : nextMap;
     });
   },
   markImagesQueued: async (galleryUrl, indices, taskId) => {
@@ -176,7 +193,8 @@ export const galleryRecordsStorage: GalleryRecordsStorage = {
         images: { ...current.images, [key]: merged },
         updatedAt: Date.now(),
       };
-      return { ...(map || {}), [galleryUrl]: next };
+      const nextMap = { ...map, [galleryUrl]: next };
+      return patch.state === 'complete' ? pruneWithCurrentSettings(nextMap, galleryUrl) : nextMap;
     });
   },
   removeGallery: async (galleryUrl) => {
@@ -187,17 +205,7 @@ export const galleryRecordsStorage: GalleryRecordsStorage = {
       return next;
     });
   },
-  compactSettled: async (activeTaskId) => {
-    await baseStorage.set((map) => {
-      if (!map) return {};
-      return Object.fromEntries(
-        Object.entries(map).map(([galleryUrl, record]) => [
-          galleryUrl,
-          compactGalleryRecord(record, activeTaskId),
-        ])
-      );
-    });
-  },
+  pruneArchivedSuccesses: () => baseStorage.set((map) => pruneWithCurrentSettings(map)),
   clear: async () => {
     await baseStorage.set({});
   },

@@ -294,6 +294,12 @@
   "downloadIntervalHint": {
     "message": "The interval between each image download. This is to avoid blocking due to high QPS."
   },
+  "successfulImageLimit": {
+    "message": "Successful image details to keep"
+  },
+  "successfulImageLimitHint": {
+    "message": "Keep details for the newest successful images across archived galleries. Enter 0 to keep only the completed page numbers."
+  },
   "fileNameRule": {
     "message": "File name rule"
   },

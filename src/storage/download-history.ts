@@ -1,6 +1,7 @@
 import type { BaseStorage } from './base';
 import { createStorage, StorageType } from './base';
 import { MAX_DOWNLOAD_HISTORY } from './limits';
+import { normalizeRanges } from '../utils/ranges';
 
 export type DownloadHistoryItem = {
   url: string;
@@ -45,20 +46,6 @@ const storage = createStorage<DownloadHistoryItem[]>('download-history', [], {
   storageType: StorageType.Local,
   liveUpdate: true,
 });
-
-const normalizeRanges = (ranges: [number, number][]) =>
-  ranges
-    .map(([start, end]) => [Math.min(start, end), Math.max(start, end)] as [number, number])
-    .sort(([a], [b]) => a - b)
-    .reduce<[number, number][]>((merged, range) => {
-      const prev = merged[merged.length - 1];
-      if (!prev || range[0] > prev[1] + 1) {
-        merged.push(range);
-        return merged;
-      }
-      prev[1] = Math.max(prev[1], range[1]);
-      return merged;
-    }, []);
 
 const getHistoryRanges = (item: Pick<DownloadHistoryItem, 'range' | 'ranges'>) =>
   normalizeRanges(item.ranges?.length ? item.ranges : [item.range]);

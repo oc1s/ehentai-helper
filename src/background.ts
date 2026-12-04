@@ -27,7 +27,7 @@ import {
   downloadTaskStorage,
   galleryRecordsStorage,
 } from './storage';
-import { DEFAULT_CONFIG, EXTENSION_NAME } from './utils';
+import { DEFAULT_CONFIG, EXTENSION_NAME, normalizeSuccessfulImageLimit } from './utils';
 import { splitFilename } from './utils';
 
 const textMime = 'text/plain';
@@ -307,11 +307,15 @@ registerListeners();
   rebuildTrackedIdsFromIndexMap(indexMap, trackTaskId);
   await galleryRecordsStorage.get().catch(() => ({}));
   await reconcileActiveTask().catch(() => undefined);
-  await galleryRecordsStorage.compactSettled(trackTaskId).catch(() => undefined);
+  await galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
 
   configStorage.subscribe(() => {
     void configStorage.get().then((config) => {
+      const previousLimit = normalizeSuccessfulImageLimit(currentConfig.successfulImageLimit);
       currentConfig = config;
+      if (normalizeSuccessfulImageLimit(config.successfulImageLimit) < previousLimit) {
+        void galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
+      }
     });
   });
 })();

@@ -14,6 +14,7 @@ import {
   MAX_GALLERY_RECORDS,
   mergeDownloadHistoryItems,
 } from '@/storage';
+import { isGalleryImageComplete } from '@/storage/compact-gallery-record';
 import { t } from '@/utils/i18n';
 
 import { EhButton } from './eh-button';
@@ -55,7 +56,7 @@ const formatStatus = (record: GalleryRecord | undefined, item: DownloadHistoryIt
   let complete = 0;
   for (const [start, end] of ranges) {
     for (let i = start; i <= end; i++) {
-      if (record.images[String(i)]?.state === 'complete') complete++;
+      if (isGalleryImageComplete(record, i)) complete++;
     }
   }
   return t('statusCompleteRatio', [String(complete), String(countRangeTotal(ranges))]);

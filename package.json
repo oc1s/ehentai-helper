@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "plasmo dev",
     "build": "plasmo build",
-    "test": "esbuild tests/download-state.test.ts --bundle --platform=node --format=cjs --outfile=test-results/download-state.test.cjs && node --test test-results/download-state.test.cjs",
+    "test": "esbuild tests/download-state.test.ts tests/download-archive.test.ts --bundle --platform=node --format=cjs --outdir=test-results --out-extension:.js=.cjs && node --test test-results/download-state.test.cjs test-results/download-archive.test.cjs",
     "package": "plasmo package",
     "check:indexes": "node scripts/check-download-indexes.mjs",
     "release": "node scripts/release.mjs",

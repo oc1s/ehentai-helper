@@ -1,5 +1,5 @@
-import type { BaseStorage } from './base';
-import { createStorage, StorageType } from './base';
+import { normalizeRanges } from '../utils/ranges';
+import { downloadField, updateDownloadState } from './download-state';
 import { MAX_DOWNLOAD_HISTORY } from './limits';
 
 export type DownloadHistoryItem = {
@@ -9,12 +9,6 @@ export type DownloadHistoryItem = {
   ranges?: [number, number][];
   timestamp: number;
   info: GalleryInfo;
-};
-
-type HistoryStorage = BaseStorage<DownloadHistoryItem[]> & {
-  add: (item: Omit<DownloadHistoryItem, 'timestamp'>) => Promise<void>;
-  clear: () => Promise<void>;
-  remove: (target: number | string) => Promise<void>;
 };
 
 export interface GalleryTag {
@@ -40,25 +34,6 @@ export interface GalleryInfo {
   tags: GalleryTag[];
   coverUrl?: string;
 }
-
-const storage = createStorage<DownloadHistoryItem[]>('download-history', [], {
-  storageType: StorageType.Local,
-  liveUpdate: true,
-});
-
-const normalizeRanges = (ranges: [number, number][]) =>
-  ranges
-    .map(([start, end]) => [Math.min(start, end), Math.max(start, end)] as [number, number])
-    .sort(([a], [b]) => a - b)
-    .reduce<[number, number][]>((merged, range) => {
-      const prev = merged[merged.length - 1];
-      if (!prev || range[0] > prev[1] + 1) {
-        merged.push(range);
-        return merged;
-      }
-      prev[1] = Math.max(prev[1], range[1]);
-      return merged;
-    }, []);
 
 const getHistoryRanges = (item: Pick<DownloadHistoryItem, 'range' | 'ranges'>) =>
   normalizeRanges(item.ranges?.length ? item.ranges : [item.range]);
@@ -92,31 +67,32 @@ export const mergeDownloadHistoryItems = (items: DownloadHistoryItem[]) => {
     .slice(0, MAX_DOWNLOAD_HISTORY);
 };
 
-export const downloadHistoryStorage: HistoryStorage = {
-  ...storage,
-  add: async (item) => {
-    await storage.set((list) => {
-      const currentList = Array.isArray(list) ? list : [];
-      const entry: DownloadHistoryItem = {
-        ...item,
-        ranges: item.ranges?.length ? item.ranges : [item.range],
-        timestamp: Date.now(),
-      };
-      return mergeDownloadHistoryItems([entry, ...currentList]);
-    });
-  },
-  clear: async () => {
-    await storage.set([]);
-  },
-  remove: async (target) => {
-    await storage.set((list) =>
-      Array.isArray(list)
-        ? list.filter((item) =>
-            typeof target === 'number' ? item.timestamp !== target : item.url !== target
-          )
-        : []
+export const downloadHistoryStorage = downloadField('download-history');
+
+export const deleteDownloadHistory = (url: string | null) =>
+  updateDownloadState((state) => {
+    const records = state['gallery-records'];
+    const history = state['download-history'];
+    const bindings = state['download-index-map'];
+    const nextHistory = url === null ? [] : history.filter((item) => item.url !== url);
+    const remaining = Object.entries(bindings).filter(
+      ([, entry]) => url !== null && entry.galleryUrl !== url
     );
-  },
-};
+    let galleries = records;
+    if (url === null && Object.keys(records).length) galleries = {};
+    if (url !== null && url in records) {
+      galleries = { ...records };
+      delete galleries[url];
+    }
+    return {
+      ...state,
+      'gallery-records': galleries,
+      'download-history': nextHistory.length === history.length ? history : nextHistory,
+      'download-index-map':
+        remaining.length === Object.keys(bindings).length
+          ? bindings
+          : Object.fromEntries(remaining),
+    };
+  });
 
 export const getDownloadHistoryRanges = getHistoryRanges;

@@ -240,8 +240,14 @@
   "failedStartDownload": {
     "message": "启动下载失败"
   },
-  "failedSaveHistory": {
-    "message": "保存下载历史失败"
+  "failedSaveTask": {
+    "message": "保存下载状态失败"
+  },
+  "failedDeleteHistory": {
+    "message": "删除下载历史失败"
+  },
+  "storageFull": {
+    "message": "扩展存储空间不足，请删除较早的下载历史后重试。"
   },
   "nothingToResume": {
     "message": "没有可续传的内容"
@@ -293,6 +299,12 @@
   },
   "downloadIntervalHint": {
     "message": "每张图片之间的等待时间，用于避免请求过快被限流。"
+  },
+  "successfulImageLimit": {
+    "message": "保留成功图片详情数"
+  },
+  "successfulImageLimitHint": {
+    "message": "所有已归档的图库合计最多保留这么多条成功详情。空间不足时，较早的详情会简化为页码。设为 0 时只保留已完成的页码。"
   },
   "fileNameRule": {
     "message": "文件命名规则"

@@ -20,7 +20,6 @@ import { useLatest, useMounted, useStateRef, useStorage, useStorageSuspense } fr
 import {
   type ActiveDownloadTask,
   configStorage,
-  downloadHistoryStorage,
   downloadTaskStorage,
   type GalleryInfo,
   galleryRecordsStorage,
@@ -191,10 +190,10 @@ export const usePopupController = () => {
     );
     const fn =
       mode === 'resume' ? resumeDownload : mode === 'retry' ? retryFailedDownload : startDownload;
-    const response = await fn(payload);
+    const response = await fn(mode === 'full' ? { ...payload, galleryInfo } : payload);
 
     if (!response?.ok) {
-      toast.error(t('failedStartDownload'));
+      toast.error(t(response?.error === 'storage-full' ? 'storageFull' : 'failedStartDownload'));
       setOptimisticTaskStatus(null);
       setPageStatus(StatusEnum.BeforeDownload);
       return false;
@@ -211,17 +210,6 @@ export const usePopupController = () => {
     const downloadRange = rangeOverride ?? range;
     if (rangeOverride) setRange(rangeOverride);
 
-    try {
-      await downloadHistoryStorage.add({
-        url: galleryFrontPageUrl.current,
-        name: galleryInfo.name,
-        range: downloadRange,
-        info: galleryInfo,
-      });
-    } catch (e) {
-      console.error('add download history failed@', e);
-      toast.error(t('failedSaveHistory'));
-    }
     await launchDownload('full', undefined, downloadRange);
   };
 
@@ -312,7 +300,7 @@ export const usePopupController = () => {
     void initFromCurrentTab();
   });
 
-  const resetToBeforeDownload = async () => {
+  const resetToBeforeDownload = async (cancel = false) => {
     if (activeTask?.galleryUrl === galleryFrontPageUrl.current) {
       setRange([activeTask.rangeStart, activeTask.rangeEnd]);
     }
@@ -320,13 +308,13 @@ export const usePopupController = () => {
     setDismissResult(true);
     setOptimisticTaskStatus(null);
     setPageStatus(StatusEnum.BeforeDownload);
-    await clearDownloadTask();
-  };
-
-  const handleCancelDownload = async () => {
-    await cancelDownload();
-    await resetToBeforeDownload();
-    toast.info(t('downloadCancelled'));
+    const result = await (cancel ? cancelDownload : clearDownloadTask)(currentTask?.taskId);
+    if (!result?.ok) {
+      setDismissResult(false);
+      toast.error(t(result?.error === 'storage-full' ? 'storageFull' : 'failedSaveTask'));
+    } else if (cancel) {
+      toast.info(t('downloadCancelled'));
+    }
   };
 
   const openDownloadFolder = () => {
@@ -373,7 +361,7 @@ export const usePopupController = () => {
     handleRetryFailed: (indices?: number[], options?: { closeDetail?: boolean }) =>
       void handleRetryFailed(indices, options),
     handleRetryUnfinished: () => void handleRetryUnfinished(),
-    handleCancelDownload: () => void handleCancelDownload(),
+    handleCancelDownload: () => void resetToBeforeDownload(true),
     resetToBeforeDownload: () => void resetToBeforeDownload(),
     openDownloadFolder,
   };

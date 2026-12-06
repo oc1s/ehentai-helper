@@ -1,5 +1,7 @@
-import type { BaseStorage } from './base';
-import { createStorage, StorageType } from './base';
+import { type GalleryInfo, mergeDownloadHistoryItems } from './download-history';
+import { downloadField, updateDownloadState } from './download-state';
+import type { ActiveDownloadTask } from './download-task';
+import { MAX_GALLERY_RECORDS } from './limits';
 
 export type GalleryImageState = 'queued' | 'in_progress' | 'complete' | 'interrupted';
 
@@ -21,38 +23,12 @@ export type GalleryRecord = {
   downloadPath: string;
   total: number;
   images: Record<string, GalleryImageRecord>;
+  archivedCompleteRanges?: [number, number][];
   createdAt: number;
   updatedAt: number;
 };
 
 export type GalleryRecordsMap = Record<string, GalleryRecord>;
-
-import { MAX_GALLERY_RECORDS } from './limits';
-
-type GalleryRecordsStorage = BaseStorage<GalleryRecordsMap> & {
-  upsertGallery: (
-    record: Omit<GalleryRecord, 'createdAt' | 'updatedAt' | 'images'>
-  ) => Promise<void>;
-  upsertImage: (galleryUrl: string, image: GalleryImageRecord) => Promise<void>;
-  markImagesQueued: (galleryUrl: string, indices: number[], taskId: string) => Promise<void>;
-  patchImageByDownloadId: (
-    chromeDownloadId: number,
-    galleryUrl: string,
-    index: number,
-    patch: Partial<GalleryImageRecord>
-  ) => Promise<void>;
-  removeGallery: (galleryUrl: string) => Promise<void>;
-  clear: () => Promise<void>;
-};
-
-const baseStorage = createStorage<GalleryRecordsMap>(
-  'gallery-records',
-  {},
-  {
-    storageType: StorageType.Local,
-    liveUpdate: true,
-  }
-);
 
 const trimToMax = (map: GalleryRecordsMap): GalleryRecordsMap => {
   const entries = Object.entries(map);
@@ -93,99 +69,101 @@ const mergeImageRecord = (
   return merged;
 };
 
-export const galleryRecordsStorage: GalleryRecordsStorage = {
-  ...baseStorage,
-  upsertGallery: async ({ galleryUrl, galleryName, galleryId, downloadPath, total }) => {
-    await baseStorage.set((map) => {
-      const prev = (map || {})[galleryUrl];
-      const now = Date.now();
-      const next: GalleryRecord = {
-        galleryUrl,
-        galleryName,
-        galleryId,
-        downloadPath,
-        total,
-        images: prev?.images ?? {},
-        createdAt: prev?.createdAt ?? now,
+export function withGalleryImage(
+  galleries: GalleryRecordsMap,
+  url: string,
+  image: GalleryImageRecord
+) {
+  const gallery = galleries[url];
+  const key = String(image.index);
+  return {
+    ...galleries,
+    [url]: {
+      ...gallery,
+      updatedAt: Date.now(),
+      images: { ...gallery.images, [key]: mergeImageRecord(gallery.images[key], image) },
+    },
+  };
+}
+
+export const saveStartedTask = (task: ActiveDownloadTask, indices: number[], info?: GalleryInfo) =>
+  updateDownloadState((state) => {
+    const { galleryUrl, galleryName, galleryId, downloadPath, totalImages, taskId } = task;
+    const galleries = state['gallery-records'];
+    const previous = galleries[galleryUrl];
+    const images = { ...previous?.images };
+    const now = Date.now();
+    const requeued = new Set<number>();
+    for (const index of indices) {
+      const image = images[String(index)];
+      if (image?.state === 'complete' && image.taskId === taskId) continue;
+      requeued.add(index);
+      images[String(index)] = mergeImageRecord(image, {
+        index,
+        taskId,
+        sourceUrl: image?.sourceUrl ?? '',
+        state: 'queued',
+        chromeDownloadId: undefined,
         updatedAt: now,
-      };
-      return trimToMax({ ...(map || {}), [galleryUrl]: next });
-    });
-  },
-  upsertImage: async (galleryUrl, image) => {
-    await baseStorage.set((map) => {
-      const current = (map || {})[galleryUrl];
-      if (!current) return map || {};
-      const next: GalleryRecord = {
-        ...current,
-        images: {
-          ...current.images,
-          [String(image.index)]: mergeImageRecord(current.images[String(image.index)], image),
-        },
-        updatedAt: Date.now(),
-      };
-      return { ...(map || {}), [galleryUrl]: next };
-    });
-  },
-  markImagesQueued: async (galleryUrl, indices, taskId) => {
-    if (indices.length === 0) return;
-    await baseStorage.set((map) => {
-      const current = (map || {})[galleryUrl];
-      if (!current) return map || {};
-      const nextImages = { ...current.images };
-      const now = Date.now();
-      for (const index of indices) {
-        const key = String(index);
-        const prev = current.images[key];
-        if (prev?.state === 'complete' && prev?.taskId === taskId) continue;
-        // 新一轮排队：显式清空旧 chrome 绑定与进度，避免缺省保留语义留下脏 id
-        nextImages[key] = mergeImageRecord(prev, {
-          index,
-          sourceUrl: prev?.sourceUrl ?? '',
-          taskId,
-          state: 'queued',
-          chromeDownloadId: undefined,
-          updatedAt: now,
-        });
+      });
+    }
+    const record: GalleryRecord = {
+      ...previous,
+      galleryUrl,
+      galleryName,
+      galleryId,
+      downloadPath,
+      total: totalImages,
+      images,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+    };
+    const history = state['download-history'];
+    const currentBindings = state['download-index-map'];
+    let bindings = currentBindings;
+    for (const [id, entry] of Object.entries(currentBindings)) {
+      if (entry.galleryUrl === galleryUrl && requeued.has(entry.index)) {
+        if (bindings === currentBindings) bindings = { ...currentBindings };
+        delete bindings[id];
       }
-      return {
-        ...(map || {}),
-        [galleryUrl]: { ...current, images: nextImages, updatedAt: now },
-      };
-    });
-  },
-  patchImageByDownloadId: async (chromeDownloadId, galleryUrl, index, patch) => {
-    await baseStorage.set((map) => {
-      const current = (map || {})[galleryUrl];
-      if (!current) return map || {};
-      const key = String(index);
-      const prevImg = current.images[key];
-      if (!prevImg) return map || {};
-      if (prevImg.chromeDownloadId !== chromeDownloadId) return map || {};
-      const merged: GalleryImageRecord = {
-        ...prevImg,
-        ...patch,
-        chromeDownloadId,
-        updatedAt: Date.now(),
-      };
-      if (patch.state && patch.state !== 'interrupted') delete merged.error;
-      const next: GalleryRecord = {
-        ...current,
-        images: { ...current.images, [key]: merged },
-        updatedAt: Date.now(),
-      };
-      return { ...(map || {}), [galleryUrl]: next };
-    });
-  },
-  removeGallery: async (galleryUrl) => {
-    await baseStorage.set((map) => {
-      if (!map || !(galleryUrl in map)) return map || {};
-      const next = { ...map };
-      delete next[galleryUrl];
-      return next;
-    });
-  },
-  clear: async () => {
-    await baseStorage.set({});
-  },
+    }
+    return {
+      ...state,
+      'gallery-records': trimToMax({ ...galleries, [galleryUrl]: record }),
+      'download-active-task': task,
+      'download-index-map': bindings,
+      'download-history': info
+        ? mergeDownloadHistoryItems([
+            {
+              url: galleryUrl,
+              name: galleryName,
+              info,
+              range: [task.rangeStart, task.rangeEnd],
+              timestamp: now,
+            },
+            ...history,
+          ])
+        : history,
+    };
+  });
+
+export const galleryRecordsStorage = {
+  ...downloadField('gallery-records'),
+  upsertImage: (galleryUrl: string, image: GalleryImageRecord) =>
+    updateDownloadState(
+      (state) => {
+        const galleries = state['gallery-records'];
+        const current = galleries[galleryUrl];
+        if (!current) return state;
+        const key = String(image.index);
+        const previous = current.images[key];
+        const active = state['download-active-task'];
+        const owner =
+          previous?.taskId ?? (active?.galleryUrl === galleryUrl ? active.taskId : undefined);
+        if (owner !== image.taskId) return state;
+        if (previous?.state === 'complete' && image.state !== 'complete') return state;
+        return { ...state, 'gallery-records': withGalleryImage(galleries, galleryUrl, image) };
+      },
+      image.state === 'complete' ? galleryUrl : undefined
+    ),
 };

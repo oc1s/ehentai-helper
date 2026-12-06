@@ -36,7 +36,10 @@ export const BeforeDownloadView = ({
     range[1]
   );
   const missingCount = Math.max(0, rangeTotal - completeCount);
-  const hasHistory = Boolean(galleryRecord && Object.keys(galleryRecord.images).length > 0);
+  const hasHistory = Boolean(
+    galleryRecord &&
+      (galleryRecord.archivedCompleteRanges?.length || Object.keys(galleryRecord.images).length)
+  );
   const rangeSelector =
     range[1] > 0 ? (
       <RangeSelectorContent range={range} setRange={setRange} maxValue={totalImages} />

@@ -1,4 +1,4 @@
-import { createStorage, StorageType } from './base';
+import { downloadField } from './download-state';
 
 export type DownloadIndexEntry = {
   index: number;
@@ -9,11 +9,4 @@ export type DownloadIndexEntry = {
   taskId?: string;
 };
 
-export const downloadIndexMapStorage = createStorage<Record<string, DownloadIndexEntry>>(
-  'download-index-map',
-  {},
-  {
-    storageType: StorageType.Local,
-    liveUpdate: true,
-  }
-);
+export const downloadIndexMapStorage = downloadField('download-index-map');

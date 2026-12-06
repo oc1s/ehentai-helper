@@ -5,6 +5,8 @@ import { cva } from 'class-variance-authority';
 import {
   type Config,
   type ImageFormat,
+  MAX_SUCCESSFUL_IMAGE_LIMIT,
+  normalizeSuccessfulImageLimit,
   type OutputMode,
   PATTERN_INVALID_FILE_PATH_CHAR,
 } from '@/utils';
@@ -155,6 +157,7 @@ export const Settings: FC<{
   variant?: SettingsVariant;
 }> = ({ config, setConfig, variant = 'modal' }) => {
   type ConfigKey = keyof Config;
+  const successfulImageLimit = normalizeSuccessfulImageLimit(config.successfulImageLimit);
 
   const formItemMap: Record<keyof Config, { label: ReactNode; content: ReactNode }> = {
     intermediateDownloadPath: {
@@ -243,6 +246,36 @@ export const Settings: FC<{
         </div>
       ),
     },
+    successfulImageLimit: {
+      label: (
+        <HintLabel label={t('successfulImageLimit')} hint={t('successfulImageLimitHint')} />
+      ),
+      content: (
+        <input
+          key={successfulImageLimit}
+          type="number"
+          aria-label={t('successfulImageLimit')}
+          min={0}
+          max={MAX_SUCCESSFUL_IMAGE_LIMIT}
+          step={1}
+          defaultValue={successfulImageLimit}
+          className={settingsTextInputClass({ variant, className: 'eh-number-input w-28' })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          onBlur={(e) => {
+            const input = e.currentTarget;
+            if (input.value === '' || !input.validity.valid) {
+              input.value = String(successfulImageLimit);
+              return;
+            }
+            if (input.valueAsNumber !== successfulImageLimit) {
+              setConfig({ ...config, successfulImageLimit: input.valueAsNumber });
+            }
+          }}
+        />
+      ),
+    },
     fileNameRule: {
       label: t('fileNameRule'),
       content: (
@@ -308,7 +341,10 @@ export const Settings: FC<{
       title: t('settingsGroupFileHandling'),
       keys: ['fileNameRule', 'filenameConflictAction', 'saveOriginalImages', 'saveGalleryInfo'],
     },
-    { title: t('settingsGroupDownloadBehavior'), keys: ['downloadInterval'] },
+    {
+      title: t('settingsGroupDownloadBehavior'),
+      keys: ['downloadInterval', 'successfulImageLimit'],
+    },
     { title: t('settingsGroupOutput'), keys: ['imageFormat', 'outputMode'] },
   ];
 

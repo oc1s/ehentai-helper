@@ -240,8 +240,14 @@
   "failedStartDownload": {
     "message": "Failed to start download"
   },
-  "failedSaveHistory": {
-    "message": "Failed to save download history"
+  "failedSaveTask": {
+    "message": "Failed to save download status"
+  },
+  "failedDeleteHistory": {
+    "message": "Failed to delete download history"
+  },
+  "storageFull": {
+    "message": "Extension storage is full. Delete older history and try again."
   },
   "nothingToResume": {
     "message": "Nothing to resume"
@@ -293,6 +299,12 @@
   },
   "downloadIntervalHint": {
     "message": "The interval between each image download. This is to avoid blocking due to high QPS."
+  },
+  "successfulImageLimit": {
+    "message": "Successful image details to keep"
+  },
+  "successfulImageLimitHint": {
+    "message": "Keep up to this many recent successful image details across archived galleries. When space is low, older details are reduced to page numbers. Set to 0 to keep only page numbers."
   },
   "fileNameRule": {
     "message": "File name rule"

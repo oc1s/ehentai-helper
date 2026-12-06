@@ -44,6 +44,8 @@ type RuntimeJobParams = JobParams & {
 
 let cancelRequested = false;
 let currentJobId = 0;
+let cancelEpoch = 0;
+let pendingStarts = Promise.resolve();
 
 const isCurrentDownloadJob = (jobId: number) => !cancelRequested && currentJobId === jobId;
 
@@ -107,6 +109,7 @@ const resetDownloadSemaphore = () => {
 };
 
 export const requestCancelDownload = () => {
+  cancelEpoch++;
   cancelRequested = true;
   resetDownloadSemaphore();
   activeSlotIds.clear();
@@ -473,23 +476,17 @@ const cancelChromeDownloadIfActive = async (chromeDownloadId: number) => {
   }
 };
 
-const cancelInProgressDownloadsForRetry = async (params: RuntimeJobParams, indices: number[]) => {
+const downloadIdsForRetry = async (params: RuntimeJobParams, indices: number[]) => {
   const records = await galleryRecordsStorage.get();
-  const gallery = records?.[params.galleryFrontPageUrl];
-  if (!gallery) return;
-
-  await Promise.all(
-    indices.map(async (index) => {
-      const image = gallery.images[String(index)];
-      if (!image || image.state !== 'in_progress') return;
-      if (image.taskId && image.taskId !== params.taskId) return;
-
-      const chromeDownloadId = image.chromeDownloadId;
-      if (typeof chromeDownloadId === 'number') {
-        await cancelChromeDownloadIfActive(chromeDownloadId);
-      }
-    })
-  );
+  const gallery = records[params.galleryFrontPageUrl];
+  return indices.flatMap((index) => {
+    const image = gallery?.images[String(index)];
+    return image?.state === 'in_progress' &&
+      (!image.taskId || image.taskId === params.taskId) &&
+      typeof image.chromeDownloadId === 'number'
+      ? [image.chromeDownloadId]
+      : [];
+  });
 };
 
 const downloadImageIfNeeded = async (
@@ -627,20 +624,15 @@ const buildRuntimeJobParams = (
   };
 };
 
-export const runDownloadJob = async (params: JobParams) => {
-  cancelRequested = false;
-  const jobId = ++currentJobId;
-  resetDownloadSemaphore();
+const startDownloadJob = async (params: JobParams, epoch: number) => {
+  if (epoch !== cancelEpoch) return false;
   const config = await configStorage.get();
-  if (!isCurrentDownloadJob(jobId)) return;
-  setDownloadConcurrency(MAX_CONCURRENT_DOWNLOADS);
   const mode: DownloadJobMode = params.mode ?? 'full';
   const downloadIndices =
     params.indices && params.indices.length > 0
       ? [...new Set(params.indices)].sort((a, b) => a - b)
       : rangeIndices(params.rangeStart, params.rangeEnd);
   const existingTask = await downloadTaskStorage.get();
-  if (!isCurrentDownloadJob(jobId)) return;
   const reusableTask =
     mode === 'retry' &&
     params.taskId &&
@@ -648,7 +640,7 @@ export const runDownloadJob = async (params: JobParams) => {
     existingTask.galleryUrl === params.galleryFrontPageUrl
       ? existingTask
       : null;
-  const taskId = reusableTask?.taskId ?? `${Date.now()}`;
+  const taskId = reusableTask?.taskId ?? crypto.randomUUID();
   const taskTargetIndices = reusableTask
     ? reusableTask.targetIndices ?? rangeIndices(reusableTask.rangeStart, reusableTask.rangeEnd)
     : downloadIndices;
@@ -656,10 +648,8 @@ export const runDownloadJob = async (params: JobParams) => {
   const now = Date.now();
   const jobParams = buildRuntimeJobParams(params, taskId, reusableTask);
 
-  if (mode === 'retry') {
-    await cancelInProgressDownloadsForRetry(jobParams, downloadIndices);
-    if (!isCurrentDownloadJob(jobId)) return;
-  }
+  const retryIds = mode === 'retry' ? await downloadIdsForRetry(jobParams, downloadIndices) : [];
+  if (epoch !== cancelEpoch) return false;
 
   await startTask({
     taskId,
@@ -676,10 +666,43 @@ export const runDownloadJob = async (params: JobParams) => {
     expectedCount,
     targetIndices: taskTargetIndices,
     queuedIndices: downloadIndices,
+    galleryInfo: mode === 'full' ? params.galleryInfo : undefined,
     startedAt: reusableTask?.startedAt ?? now,
   });
-  if (!isCurrentDownloadJob(jobId)) return;
+  if (epoch !== cancelEpoch) {
+    await clearActiveTask(taskId);
+    return false;
+  }
 
+  // A failed replacement must leave the previous job's scheduler running.
+  const jobId = ++currentJobId;
+  cancelRequested = false;
+  activeSlotIds.clear();
+  resetDownloadSemaphore();
+  setDownloadConcurrency(MAX_CONCURRENT_DOWNLOADS);
+  void Promise.all(retryIds.map(cancelChromeDownloadIfActive))
+    .then(() => dispatchDownloadJob(jobId, config, jobParams, downloadIndices))
+    .catch(console.error);
+  return true;
+};
+
+export const runDownloadJob = (params: JobParams) => {
+  const epoch = cancelEpoch;
+  const start = pendingStarts.then(() => startDownloadJob(params, epoch));
+  pendingStarts = start.then(
+    () => undefined,
+    () => undefined
+  );
+  return start;
+};
+
+const dispatchDownloadJob = async (
+  jobId: number,
+  config: Config,
+  jobParams: RuntimeJobParams,
+  downloadIndices: number[]
+) => {
+  const { taskId } = jobParams;
   const launchedDownloads: Promise<void>[] = [];
 
   for (const [pageIndex, pageIndices] of groupIndicesByPage(

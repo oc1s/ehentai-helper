@@ -1,6 +1,9 @@
+import type { GalleryInfo } from '@/storage/download-history';
+
 export type DownloadJobPayload = {
   galleryFrontPageUrl: string;
   galleryName: string;
+  galleryInfo?: GalleryInfo;
   galleryId: string;
   downloadPath: string;
   rangeStart: number;

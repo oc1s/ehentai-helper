@@ -56,7 +56,9 @@ const fallbackMessages: Record<string, string> = {
   downloadFailedTitle: 'Download failed',
   downloadFailedDesc: 'No images were saved. Check your connection and try again.',
   failedStartDownload: 'Failed to start download',
-  failedSaveHistory: 'Failed to save download history',
+  failedSaveTask: 'Failed to save download status',
+  failedDeleteHistory: 'Failed to delete download history',
+  storageFull: 'Extension storage is full. Delete older history and try again.',
   nothingToResume: 'Nothing to resume',
   noFailedItems: 'No failed items',
   progress: 'Progress',
@@ -77,6 +79,9 @@ const fallbackMessages: Record<string, string> = {
   downloadInterval: 'Download interval',
   downloadIntervalHint:
     'The interval between each image download. This is to avoid blocking due to high QPS.',
+  successfulImageLimit: 'Successful image details to keep',
+  successfulImageLimitHint:
+    'Keep up to this many recent successful image details across archived galleries. When space is low, older details are reduced to page numbers. Set to 0 to keep only page numbers.',
   fileNameRule: 'File name rule',
   imageFormat: 'Image format',
   imageFormatHint: 'Convert downloaded images to the selected format on the fly.',

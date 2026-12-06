@@ -1,11 +1,12 @@
 import type { DownloadJobPayload } from './types';
 
-export const sendDownloadMessage = <T = { ok?: boolean }>(
-  type: string,
-  extra?: Record<string, unknown>
-) =>
-  new Promise<T>((resolve) => {
-    chrome.runtime.sendMessage({ type, ...extra }, (response) => resolve(response as T));
+type DownloadResponse = { ok: boolean; error?: 'storage-full' | 'failed' };
+
+const sendDownloadMessage = (type: string, extra?: Record<string, unknown>) =>
+  new Promise<DownloadResponse | undefined>((resolve) => {
+    chrome.runtime.sendMessage({ type, ...extra }, (response) => {
+      resolve(chrome.runtime.lastError ? undefined : response);
+    });
   });
 
 export const startDownload = (payload: DownloadJobPayload) =>
@@ -17,9 +18,14 @@ export const resumeDownload = (payload: DownloadJobPayload) =>
 export const retryFailedDownload = (payload: DownloadJobPayload) =>
   sendDownloadMessage('retry-failed', { payload, mode: 'retry' });
 
-export const cancelDownload = () => sendDownloadMessage('cancel-download');
+export const cancelDownload = (taskId?: string) =>
+  sendDownloadMessage('cancel-download', { taskId });
 
-export const clearDownloadTask = () => sendDownloadMessage('clear-download-task');
+export const clearDownloadTask = (taskId?: string) =>
+  sendDownloadMessage('clear-download-task', { taskId });
+
+export const deleteHistory = (url: string | null) =>
+  sendDownloadMessage('delete-download-history', { url });
 
 export const reconcileGallery = (galleryUrl: string) =>
   sendDownloadMessage('reconcile-gallery', { galleryUrl });

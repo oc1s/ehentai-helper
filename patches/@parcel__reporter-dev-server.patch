@@ -1,0 +1,42 @@
+diff --git a/lib/ServerReporter.js b/lib/ServerReporter.js
+--- a/lib/ServerReporter.js
++++ b/lib/ServerReporter.js
+@@ -16425,10 +16425,5 @@
+ var $95082010954b71d3$var$$parcel$__dirname = $9A2Ck$path.resolve(__dirname, "../src");
+-function $95082010954b71d3$export$1c94a12dbc96ed70(res, cors) {
+-    if (cors) {
+-        res.setHeader('Access-Control-Allow-Origin', '*');
+-        res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, PUT, PATCH, POST, DELETE');
+-        res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Content-Type');
+-    }
++function $95082010954b71d3$export$1c94a12dbc96ed70(res) {
+     res.setHeader('Cache-Control', 'max-age=0, must-revalidate');
+ }
+ const $95082010954b71d3$var$SLASH_REGEX = /\//g;
+@@ -17505,3 +17500,3 @@
+         if (!this.options.devServer || // $FlowFixMe
+-        this.bundleGraph?.getEntryBundles().some((b)=>b.env.isServer())) origin = `http://${this.options.host || 'localhost'}:${this.options.port}`;
++        this.bundleGraph?.getBundles().some((b)=>b.env.isNode())) origin = `http://${this.options.host || 'localhost'}:${this.options.port}`;
+         return origin + $8a150e0890b72e90$var$HMR_ENDPOINT + '/';
+@@ -22644,3 +22639,3 @@
+-        let entry = (0, (/*@__PURE__*/$parcel$interopDefault($bf27e114b43e703c$exports)))(this.bundleGraph).getEntryBundles().find((b)=>b.env.isNode() && /^\.(js|mjs|cjs)/.test((0, ($parcel$interopDefault($9A2Ck$path))).extname(b.filePath)));
++        let entry = (0, (/*@__PURE__*/$parcel$interopDefault($bf27e114b43e703c$exports)))(this.bundleGraph).getBundles().find((b)=>b.env.isNode() && /^\.(js|mjs|cjs)/.test((0, ($parcel$interopDefault($9A2Ck$path))).extname(b.filePath)));
+         if (entry) {
+             let relativePath = (0, ($parcel$interopDefault($9A2Ck$path))).relative(process.cwd(), entry.filePath);
+@@ -22764,3 +22759,3 @@
+             case 'buildSuccess':
+-                if (!server && !hmrServer && (serveOptions || hmrOptions)) [server, hmrServer] = await $5f4933a3f0f7ec92$var$startDevServer(options, logger, event.bundleGraph.getEntryBundles().some((b)=>b.env.isBrowser() || (0, ($parcel$interopDefault($9A2Ck$path))).extname(b.filePath) === '.html'));
++                if (!server && !hmrServer && (serveOptions || hmrOptions)) [server, hmrServer] = await $5f4933a3f0f7ec92$var$startDevServer(options, logger, event.bundleGraph.getBundles().some((b)=>b.env.isBrowser() || (0, ($parcel$interopDefault($9A2Ck$path))).extname(b.filePath) === '.html'));
+                 if (serveOptions && server) server.buildSuccess(event.bundleGraph, event.requestBundle);
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -19,7 +19,7 @@
+   "source": "src/ServerReporter.js",
+   "engines": {
+     "node": ">= 16.0.0",
+-    "parcel": "^2.16.4"
++    "parcel": "2.9.3 || ^2.16.4"
+   },
+   "targets": {
+     "main": {

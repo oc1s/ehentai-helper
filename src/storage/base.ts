@@ -19,6 +19,8 @@ export type BaseStorage<D> = {
   subscribe: (listener: () => void) => () => void;
 };
 
+export type StorageReader<D> = Omit<BaseStorage<D>, 'set'>;
+
 type StorageConfig<D = string> = {
   storageType?: StorageType;
   sessionAccessForContentScripts?: boolean;

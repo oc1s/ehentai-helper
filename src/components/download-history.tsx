@@ -1,7 +1,9 @@
 import type { FC } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { toast } from 'sonner';
 
+import { deleteHistory } from '@/download/client';
 import { useStorageSuspense } from '@/hooks';
 import {
   type DownloadHistoryItem,
@@ -152,6 +154,16 @@ export const History: FC = () => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DownloadHistoryItem | null>(null);
 
+  const removeHistory = async (url: string | null) => {
+    const response = await deleteHistory(url);
+    if (!response?.ok) {
+      toast.error(t(response?.error === 'storage-full' ? 'storageFull' : 'failedDeleteHistory'));
+      return;
+    }
+    setConfirmClear(false);
+    setDeleteTarget(null);
+  };
+
   const filteredData = useMemo<DownloadHistoryItem[]>(() => {
     const kw = keyword.trim().toLowerCase();
     if (!kw) return data;
@@ -264,15 +276,7 @@ export const History: FC = () => {
             <EhButton variant="secondary" ehSize="sm" onPress={() => setConfirmClear(false)}>
               {t('cancel')}
             </EhButton>
-            <EhButton
-              variant="danger"
-              ehSize="sm"
-              onPress={() => {
-                downloadHistoryStorage.clear();
-                galleryRecordsStorage.clear();
-                setConfirmClear(false);
-              }}
-            >
+            <EhButton variant="danger" ehSize="sm" onPress={() => void removeHistory(null)}>
               {t('clearAll')}
             </EhButton>
           </>
@@ -295,11 +299,7 @@ export const History: FC = () => {
               variant="danger"
               ehSize="sm"
               onPress={() => {
-                if (deleteTarget) {
-                  downloadHistoryStorage.remove(deleteTarget.url);
-                  galleryRecordsStorage.removeGallery(deleteTarget.url);
-                }
-                setDeleteTarget(null);
+                if (deleteTarget) void removeHistory(deleteTarget.url);
               }}
             >
               {t('delete')}

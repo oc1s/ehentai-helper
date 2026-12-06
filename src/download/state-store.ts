@@ -14,8 +14,12 @@ import {
   type DownloadIndexEntry,
   downloadIndexMapStorage,
   downloadTaskStorage,
+  type GalleryInfo,
   galleryRecordsStorage,
+  saveStartedTask,
+  withGalleryImage,
 } from '@/storage';
+import { updateDownloadState } from '@/storage/download-state';
 
 export type RuntimeDownloadTaskParams = {
   taskId: string;
@@ -34,6 +38,7 @@ export type RuntimeDownloadTaskParams = {
 export type StartTaskParams = RuntimeDownloadTaskParams & {
   expectedCount: number;
   queuedIndices: number[];
+  galleryInfo?: GalleryInfo;
   startedAt: number;
   targetIndices: number[];
 };
@@ -72,9 +77,10 @@ const trimIndexMap = (
 };
 
 const patchActiveTask = async (taskId: string, patch: Partial<ActiveDownloadTask>) => {
-  await downloadTaskStorage.set((prev) => {
-    if (!prev || prev.taskId !== taskId) return prev;
-    return { ...prev, ...patch, updatedAt: Date.now() };
+  await updateDownloadState((state) => {
+    const task = state['download-active-task'];
+    if (task?.taskId !== taskId) return state;
+    return { ...state, 'download-active-task': { ...task, ...patch, updatedAt: Date.now() } };
   });
 };
 
@@ -122,10 +128,14 @@ const getCompleteIndices = (
 
 const claimCbzPacking = async (taskId: string) => {
   let claimed = false;
-  await downloadTaskStorage.set((prev) => {
-    if (!prev || prev.taskId !== taskId || prev.cbzPacked) return prev;
+  await updateDownloadState((state) => {
+    const task = state['download-active-task'];
+    if (task?.taskId !== taskId || task.cbzPacked) return state;
     claimed = true;
-    return { ...prev, cbzPacked: true, updatedAt: Date.now() };
+    return {
+      ...state,
+      'download-active-task': { ...task, cbzPacked: true, updatedAt: Date.now() },
+    };
   });
   return claimed;
 };
@@ -217,43 +227,28 @@ const resolveDownloadBinding = async (chromeDownloadId: number) => {
 };
 
 export const startTask = async (params: StartTaskParams) => {
-  const previousTask = await downloadTaskStorage.get();
-  await galleryRecordsStorage.upsertGallery({
-    galleryUrl: params.galleryFrontPageUrl,
-    galleryName: params.galleryName,
-    galleryId: params.galleryId,
-    downloadPath: params.downloadPath,
-    total: params.totalImages,
-  });
-
-  await downloadTaskStorage.set({
-    taskId: params.taskId,
-    mode: params.mode,
-    status: 'running',
-    galleryUrl: params.galleryFrontPageUrl,
-    galleryName: params.galleryName,
-    galleryId: params.galleryId,
-    downloadPath: params.downloadPath,
-    rangeStart: params.rangeStart,
-    rangeEnd: params.rangeEnd,
-    imagesPerPage: params.imagesPerPage,
-    numPages: params.numPages,
-    totalImages: params.totalImages,
-    expectedCount: params.expectedCount,
-    targetIndices: params.targetIndices,
-    cbzPacked: false,
-    startedAt: params.startedAt,
-    updatedAt: Date.now(),
-  });
-
-  if (previousTask && previousTask.taskId !== params.taskId) {
-    await galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
-  }
-
-  await galleryRecordsStorage.markImagesQueued(
-    params.galleryFrontPageUrl,
+  await saveStartedTask(
+    {
+      taskId: params.taskId,
+      mode: params.mode,
+      status: 'running',
+      galleryUrl: params.galleryFrontPageUrl,
+      galleryName: params.galleryName,
+      galleryId: params.galleryId,
+      downloadPath: params.downloadPath,
+      rangeStart: params.rangeStart,
+      rangeEnd: params.rangeEnd,
+      imagesPerPage: params.imagesPerPage,
+      numPages: params.numPages,
+      totalImages: params.totalImages,
+      expectedCount: params.expectedCount,
+      targetIndices: params.targetIndices,
+      cbzPacked: false,
+      startedAt: params.startedAt,
+      updatedAt: Date.now(),
+    },
     params.queuedIndices,
-    params.taskId
+    params.galleryInfo
   );
 };
 
@@ -261,43 +256,44 @@ export const registerChromeDownload = async (params: RegisterChromeDownloadParam
   const taskId = params.taskId ?? undefined;
   if (!taskId) return false;
 
-  const records = await galleryRecordsStorage.get();
-  const existing = records?.[params.galleryUrl]?.images[String(params.index)];
-  if (!isImageOwnedByTask(existing, taskId)) return false;
-
-  trackedDownloadIds.add(params.id);
-
-  await downloadIndexMapStorage.set((map) => {
-    const next = trimIndexMap({
-      ...(map || {}),
-      [String(params.id)]: {
-        index: params.index,
-        total: params.total,
-        downloadPath: params.downloadPath,
-        galleryUrl: params.galleryUrl,
-        sourceUrl: params.sourceUrl,
-        taskId,
-      },
-    });
-    return next;
+  let registered = false;
+  await updateDownloadState((state) => {
+    const records = state['gallery-records'];
+    const existing = records[params.galleryUrl]?.images[String(params.index)];
+    if (!isImageOwnedByTask(existing, taskId)) return state;
+    // An archived success has no remaining terminal event to track.
+    if (
+      existing.state === 'complete' &&
+      state['download-active-task']?.galleryUrl !== params.galleryUrl
+    )
+      return state;
+    const bindings = { ...state['download-index-map'] };
+    if (existing.chromeDownloadId !== undefined && existing.chromeDownloadId !== params.id) {
+      delete bindings[String(existing.chromeDownloadId)];
+    }
+    bindings[String(params.id)] = {
+      index: params.index,
+      total: params.total,
+      downloadPath: params.downloadPath,
+      galleryUrl: params.galleryUrl,
+      sourceUrl: params.sourceUrl,
+      taskId,
+    };
+    registered = true;
+    return {
+      ...state,
+      'download-index-map': trimIndexMap(bindings),
+      'gallery-records': withGalleryImage(records, params.galleryUrl, {
+        ...existing,
+        state: existing.state === 'queued' ? 'in_progress' : existing.state,
+        sourceUrl: params.sourceUrl || existing.sourceUrl,
+        chromeDownloadId: params.id,
+        ...(params.filename ? { filename: params.filename } : {}),
+      }),
+    };
   });
-
-  const state =
-    existing.state === 'complete' || existing.state === 'interrupted'
-      ? existing.state
-      : 'in_progress';
-
-  await galleryRecordsStorage.upsertImage(params.galleryUrl, {
-    index: params.index,
-    sourceUrl: params.sourceUrl || existing?.sourceUrl || '',
-    taskId,
-    state,
-    chromeDownloadId: params.id,
-    ...(params.filename ? { filename: params.filename } : {}),
-    updatedAt: Date.now(),
-  });
-  // register 只推进 in_progress，不会改变终态；settle/complete/fail 再 refresh
-  return true;
+  if (registered) trackedDownloadIds.add(params.id);
+  return registered;
 };
 
 export const settleChromeDownload = async (
@@ -309,63 +305,58 @@ export const settleChromeDownload = async (
   const context = await resolveDownloadBinding(chromeDownloadId);
   if (!context) return false;
 
-  const { entry, image, taskId, needsBind } = context;
+  const { entry, image, needsBind } = context;
   if (chromeState === 'interrupted' && image.state === 'complete') return true;
-
-  // 已终态且已绑定：幂等返回，避免 reconcile 反复 search/patch 导致闪烁
-  if (image.state === chromeState && !needsBind) {
-    if (filename && !filenamesEquivalent(filename, image.filename)) {
-      await galleryRecordsStorage.patchImageByDownloadId(
-        chromeDownloadId,
-        entry.galleryUrl,
-        entry.index,
-        { filename }
-      );
-    }
+  if (
+    image.state === chromeState &&
+    !needsBind &&
+    (!filename || filenamesEquivalent(filename, image.filename))
+  ) {
     return true;
   }
 
-  let resolvedFilename = filename;
-  if (!resolvedFilename) {
+  if (!filename && (image.state !== chromeState || needsBind)) {
     try {
       const [item] = await chrome.downloads.search({ id: chromeDownloadId });
-      if (item?.filename) resolvedFilename = item.filename;
-      if (!error && item?.error) error = item.error;
+      filename = item?.filename;
+      error ??= item?.error;
     } catch {
       /* optional enrichment */
     }
   }
-  if (!resolvedFilename) resolvedFilename = image.filename;
 
-  // 未绑定或状态变化：一次 upsert 写终态，避免先 in_progress 再 complete 的闪烁
-  if (needsBind || image.chromeDownloadId !== chromeDownloadId) {
-    await galleryRecordsStorage.upsertImage(entry.galleryUrl, {
-      index: entry.index,
-      sourceUrl: entry.sourceUrl || image.sourceUrl || '',
-      taskId,
-      state: chromeState,
-      chromeDownloadId,
-      ...(resolvedFilename ? { filename: resolvedFilename } : {}),
-      error: chromeState === 'interrupted' ? error ?? 'Download interrupted' : undefined,
-      updatedAt: Date.now(),
-    });
-  } else {
-    await galleryRecordsStorage.patchImageByDownloadId(
-      chromeDownloadId,
-      entry.galleryUrl,
-      entry.index,
-      {
-        state: chromeState,
-        error: chromeState === 'interrupted' ? error ?? 'Download interrupted' : undefined,
-        sourceUrl: entry.sourceUrl || image.sourceUrl || '',
-        ...(resolvedFilename && !filenamesEquivalent(resolvedFilename, image.filename)
-          ? { filename: resolvedFilename }
-          : {}),
-      }
-    );
-  }
-  await refreshTaskStatus(entry.galleryUrl);
-  return true;
+  let settled = false;
+  await updateDownloadState(
+    (state) => {
+      // A delete or retry can retire this binding while downloads.search is pending.
+      const binding = resolveOwnedDownloadBinding(
+        chromeDownloadId,
+        state['download-index-map'],
+        state['gallery-records']
+      );
+      if (!binding) return state;
+      settled = true;
+      const current = binding.image;
+      if (chromeState === 'interrupted' && current.state === 'complete') return state;
+      return {
+        ...state,
+        'gallery-records': withGalleryImage(state['gallery-records'], entry.galleryUrl, {
+          ...current,
+          state: chromeState,
+          chromeDownloadId,
+          sourceUrl: binding.entry.sourceUrl || current.sourceUrl,
+          ...(filename && !filenamesEquivalent(filename, current.filename) ? { filename } : {}),
+          error:
+            chromeState === 'interrupted'
+              ? error ?? current.error ?? 'Download interrupted'
+              : undefined,
+        }),
+      };
+    },
+    chromeState === 'complete' ? entry.galleryUrl : undefined
+  );
+  if (settled) await refreshTaskStatus(entry.galleryUrl);
+  return settled;
 };
 
 /**
@@ -472,28 +463,14 @@ export const markDispatchComplete = async (taskId: string, galleryUrl: string) =
 };
 
 export const clearActiveTask = async (taskId?: string) => {
-  const task = await downloadTaskStorage.get();
-  if (!task || (taskId && task.taskId !== taskId)) return;
-  const clearedTaskId = task.taskId;
-  // 先清 task 再清 CBZ：IndexedDB 可能很慢，SW 若在 set(null) 前被挂起会导致
-  // 「返回下载范围」后重开 popup 仍停在终态页。
-  await downloadTaskStorage.set((current) =>
-    current?.taskId === clearedTaskId ? null : current
-  );
-  await downloadIndexMapStorage.set((map) => {
-    if (!map) return map;
-    let changed = false;
-    const next = { ...map };
-    for (const [id, entry] of Object.entries(next)) {
-      if (entry.taskId !== clearedTaskId) continue;
-      delete next[id];
-      trackedDownloadIds.delete(Number(id));
-      changed = true;
-    }
-    return changed ? next : map;
+  let clearedId: string | undefined;
+  await updateDownloadState((state) => {
+    const task = state['download-active-task'];
+    if (!task || (taskId && task.taskId !== taskId)) return state;
+    clearedId = task.taskId;
+    return { ...state, 'download-active-task': null };
   });
-  void clearCbzTask(clearedTaskId).catch(() => undefined);
-  await galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
+  if (clearedId) void clearCbzTask(clearedId).catch(() => undefined);
 };
 
 /** 按 chrome download id 自愈绑定并 settle（不做文件名全表搜索） */

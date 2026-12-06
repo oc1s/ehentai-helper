@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import type { BaseStorage } from '@/storage/base';
+import type { StorageReader } from '@/storage/base';
 
 type StorageCacheEntry<D> = {
   read: () => D;
@@ -8,10 +8,10 @@ type StorageCacheEntry<D> = {
   fromSnapshot: boolean;
 };
 
-const storageMap = new Map<BaseStorage<unknown>, StorageCacheEntry<unknown>>();
+const storageMap = new Map<StorageReader<unknown>, StorageCacheEntry<unknown>>();
 
 function readStorageValue<Data>(
-  storage: BaseStorage<Data>,
+  storage: StorageReader<Data>,
   snapshot: Data | null
 ): Data {
   if (!storageMap.has(storage)) {
@@ -39,16 +39,16 @@ function readStorageValue<Data>(
 }
 
 export function useStorage<
-  Storage extends BaseStorage<Data>,
-  Data = Storage extends BaseStorage<infer D> ? D : unknown,
+  Storage extends StorageReader<Data>,
+  Data = Storage extends StorageReader<infer D> ? D : unknown,
 >(storage: Storage) {
   const snapshot = useSyncExternalStore<Data | null>(storage.subscribe, storage.getSnapshot);
   return readStorageValue(storage, snapshot);
 }
 
 export function useStorageSuspense<
-  Storage extends BaseStorage<Data>,
-  Data = Storage extends BaseStorage<infer D> ? D : unknown,
+  Storage extends StorageReader<Data>,
+  Data = Storage extends StorageReader<infer D> ? D : unknown,
 >(storage: Storage) {
   const snapshot = useSyncExternalStore<Data | null>(storage.subscribe, storage.getSnapshot);
   return readStorageValue(storage, snapshot);

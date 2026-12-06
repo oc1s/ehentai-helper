@@ -1,7 +1,6 @@
 import type { DownloadJobMode } from '@/download/types';
 
-import type { BaseStorage } from './base';
-import { createStorage, StorageType } from './base';
+import { downloadField } from './download-state';
 
 export type DownloadTaskStatus =
   | 'running'
@@ -33,8 +32,4 @@ export type ActiveDownloadTask = {
   updatedAt: number;
 };
 
-export const downloadTaskStorage: BaseStorage<ActiveDownloadTask | null> =
-  createStorage<ActiveDownloadTask | null>('download-active-task', null, {
-    storageType: StorageType.Local,
-    liveUpdate: true,
-  });
+export const downloadTaskStorage = downloadField('download-active-task');

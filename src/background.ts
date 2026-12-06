@@ -23,11 +23,12 @@ import {
 } from './download/state-store';
 import {
   configStorage,
+  deleteDownloadHistory,
   downloadIndexMapStorage,
   downloadTaskStorage,
-  galleryRecordsStorage,
 } from './storage';
-import { DEFAULT_CONFIG, EXTENSION_NAME, normalizeSuccessfulImageLimit } from './utils';
+import { isStorageQuotaError, updateDownloadState } from './storage/download-state';
+import { DEFAULT_CONFIG, EXTENSION_NAME } from './utils';
 import { splitFilename } from './utils';
 
 const textMime = 'text/plain';
@@ -56,9 +57,6 @@ const rebuildTrackedIdsFromIndexMap = (
     trackedDownloadIds.add(Number(id));
   }
 };
-
-const isTrackedDownload = (id: number) =>
-  trackedDownloadIds.has(id) || Boolean(downloadIndexMapStorage.getSnapshot()?.[String(id)]);
 
 let currentConfig = DEFAULT_CONFIG;
 let currentDownloadContext: {
@@ -116,7 +114,9 @@ const registerListeners = () => {
     if (nextState !== 'complete' && nextState !== 'interrupted') return;
 
     releaseChromeDownloadSlot(id);
-    if (!isTrackedDownload(id)) return;
+    // A terminal event can wake a cold worker before the binding map has loaded.
+    const indexMap = downloadIndexMapStorage.getSnapshot();
+    if (indexMap && !indexMap[String(id)] && !trackedDownloadIds.has(id)) return;
 
     // 终态一次 settle：filename/error 随事件带入，不再单独 patch 进度字段
     void settleChromeDownload(
@@ -124,7 +124,7 @@ const registerListeners = () => {
       nextState,
       downloadDelta.error?.current,
       downloadDelta.filename?.current
-    );
+    ).catch(console.warn);
   });
 
   chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
@@ -213,64 +213,47 @@ const registerListeners = () => {
       return false;
     }
 
-    const handleDownloadJob = (
-      payload: {
-        galleryFrontPageUrl: string;
-        galleryName: string;
-        galleryId: string;
-        downloadPath: string;
-        rangeStart: number;
-        rangeEnd: number;
-        imagesPerPage: number;
-        numPages: number;
-        totalImages: number;
-        indices?: number[];
-        taskId?: string;
-      },
-      mode: 'full' | 'resume' | 'retry'
-    ) => {
-      void (async () => {
-        currentDownloadContext = {
-          downloadPath: payload.downloadPath,
-          total: payload.totalImages,
-          galleryUrl: payload.galleryFrontPageUrl,
-          galleryName: payload.galleryName,
-          galleryId: payload.galleryId,
-        };
-        void runDownloadJob({ ...payload, mode });
-      })();
+    const fail = (error: unknown) => {
+      console.warn(error);
+      sendResponse({ ok: false, error: isStorageQuotaError(error) ? 'storage-full' : 'failed' });
     };
-
-    if (message.type === 'start-download') {
-      handleDownloadJob(message.payload, message.mode ?? 'full');
-      sendResponse({ ok: true });
+    if (['start-download', 'resume-download', 'retry-failed'].includes(message.type)) {
+      const mode =
+        message.type === 'resume-download'
+          ? 'resume'
+          : message.type === 'retry-failed'
+            ? 'retry'
+            : message.mode ?? 'full';
+      const payload = message.payload;
+      void runDownloadJob({ ...payload, mode }).then((started) => {
+        if (started) {
+          currentDownloadContext = {
+            downloadPath: payload.downloadPath,
+            total: payload.totalImages,
+            galleryUrl: payload.galleryFrontPageUrl,
+            galleryName: payload.galleryName,
+            galleryId: payload.galleryId,
+          };
+        }
+        sendResponse({ ok: started });
+      }, fail);
+      return true;
+    }
+    if (
+      message.type === 'delete-download-history' &&
+      (message.url === null || typeof message.url === 'string')
+    ) {
+      void deleteDownloadHistory(message.url).then(() => sendResponse({ ok: true }), fail);
       return true;
     }
 
-    if (message.type === 'resume-download') {
-      handleDownloadJob(message.payload, 'resume');
-      sendResponse({ ok: true });
-      return true;
-    }
-
-    if (message.type === 'retry-failed') {
-      handleDownloadJob(message.payload, 'retry');
-      sendResponse({ ok: true });
-      return true;
-    }
-
-    if (message.type === 'cancel-download') {
-      requestCancelDownload();
-      void clearActiveTask().then(() => {
-        sendResponse({ ok: true });
-      });
-      return true;
-    }
-
-    if (message.type === 'clear-download-task') {
-      void clearActiveTask().then(() => {
-        sendResponse({ ok: true });
-      });
+    if (message.type === 'cancel-download' || message.type === 'clear-download-task') {
+      void (async () => {
+        const current = await downloadTaskStorage.get();
+        if (message.taskId && current?.taskId !== message.taskId) return;
+        if (message.type === 'cancel-download') requestCancelDownload();
+        await clearActiveTask(message.taskId);
+      })().then(() => sendResponse({ ok: true }), fail);
       return true;
     }
 
@@ -290,8 +273,17 @@ const registerListeners = () => {
 // 导致下载完成状态无法回写 gallery record。
 registerListeners();
 
+const applyArchiveSettings = () => updateDownloadState().catch(console.warn);
+configStorage.subscribe(() => {
+  void configStorage.get().then((config) => {
+    currentConfig = config;
+  });
+  void applyArchiveSettings();
+});
+
 (async () => {
   currentConfig = await configStorage.get();
+  await applyArchiveSettings();
   await hydratePendingDownloadHintsFromSession().catch(() => undefined);
   const activeTask = await downloadTaskStorage.get().catch(() => null);
   const indexMap = await downloadIndexMapStorage.get();
@@ -305,17 +297,5 @@ registerListeners();
       ? activeTask.taskId
       : undefined;
   rebuildTrackedIdsFromIndexMap(indexMap, trackTaskId);
-  await galleryRecordsStorage.get().catch(() => ({}));
   await reconcileActiveTask().catch(() => undefined);
-  await galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
-
-  configStorage.subscribe(() => {
-    void configStorage.get().then((config) => {
-      const previousLimit = normalizeSuccessfulImageLimit(currentConfig.successfulImageLimit);
-      currentConfig = config;
-      if (normalizeSuccessfulImageLimit(config.successfulImageLimit) < previousLimit) {
-        void galleryRecordsStorage.pruneArchivedSuccesses().catch(console.warn);
-      }
-    });
-  });
 })();
